@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Sistema de Estoque - Manutenção com Código de Barras</title>
+    <!-- Bibliotecas -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.5/JsBarcode.all.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <!-- Biblioteca para leitura de código de barras via câmera -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <!-- Font Awesome para ícones -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        body {
+            background: #f0f2f5;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        h1 {
+            text-align: center;
+            margin-bottom: 30px;
+            color: #1a237e;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+        }
+        .dashboard {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 25px;
+            margin-bottom: 30px;
+        }
+        .card {
+            background: white;
+            border-radius: 20px;
+            padding: 20px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.1);
+            transition: 0.3s;
+        }
+        .card h2 {
+            margin-bottom: 20px;
+            color: #0d47a1;
+            border-left: 5px solid #ff6f00;
+            padding-left: 12px;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            font-weight: 600;
+            display: block;
+            margin-bottom: 6px;
+            color: #333;
+        }
+        input, select, button {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            font-size: 15px;
+        }
+        button {
+            background: #1e88e5;
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.2s;
+            margin-top: 8px;
+        }
+        button:hover {
+            background: #0b5e8a;
+            transform: scale(1.02);
+        }
+        .btn-secondary {
+            background: #ffa000;
+        }
+        .btn-secondary:hover {
+            background: #ff6f00;
+        }
+        .btn-danger {
+            background: #d32f2f;
+        }
+        .btn-camera {
+            background: #4caf50;
+        }
+        .btn-camera:hover {
+            background: #388e3c;
+        }
+        .barcode-preview {
+            text-align: center;
+            margin: 15px 0;
+            padding: 10px;
+            background: #fafafa;
+            border-radius: 12px;
+        }
+        canvas {
+            max-width: 100%;
+        }
+        .tabela-estoque {
+            overflow-x: auto;
+            margin-top: 20px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        }
+        th, td {
+            padding: 12px 8px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        th {
+            background: #37474f;
+            color: white;
+        }
+        .acoes {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .scan-area {
+            background: #e8eaf6;
+            padding: 15px;
+            border-radius: 16px;
+            margin-top: 15px;
+        }
+        .input-scan {
+            font-size: 18px;
+            letter-spacing: 1px;
+            text-align: center;
+        }
+        .camera-reader {
+            margin-top: 15px;
+            border: 2px solid #ffa000;
+            border-radius: 12px;
+            overflow: hidden;
+            background: #000;
+        }
+        #reader {
+            width: 100%;
+            min-height: 250px;
+        }
+        .camera-controls {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .camera-controls button {
+            flex: 1;
+            margin-top: 0;
+        }
+        footer {
+            text-align: center;
+            margin-top: 40px;
+            color: #666;
+        }
+        @media (max-width: 700px) {
+            body { padding: 10px; }
+            .dashboard { grid-template-columns: 1fr; }
+        }
+        .loading {
+            opacity: 0.6;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1><i class="fas fa-cogs"></i> Estoque de Peças - Manutenção <i class="fas fa-barcode"></i></h1>
+
+    <div class="dashboard">
+        <!-- Card de Cadastro de Peça -->
+        <div class="card">
+            <h2><i class="fas fa-plus-circle"></i> Cadastrar Nova Peça</h2>
+            <div class="form-group">
+                <label>Nome da Peça *</label>
+                <input type="text" id="nomePeca" placeholder="Ex: Filtro de Óleo">
+            </div>
+            <div class="form-group">
+                <label>Descrição</label>
+                <input type="text" id="descricaoPeca" placeholder="Descrição opcional">
+            </div>
+            <div class="form-group">
+                <label>Quantidade Inicial *</label>
+                <input type="number" id="quantidadeInicial" value="1" min="0">
+            </div>
+            <div class="form-group">
+                <label>Código de Barras (opcional - deixe vazio para gerar automático)</label>
+                <input type="text" id="codigoBarrasInput" placeholder="Digite ou deixe vazio para gerar único">
+            </div>
+            <div class="barcode-preview">
+                <svg id="barcodePreview"></svg>
+                <div><small>Pré-visualização do código</small></div>
+            </div>
+            <button id="btnCadastrar"><i class="fas fa-save"></i> Cadastrar Peça</button>
+        </div>
+
+        <!-- Card de Baixa por Leitura de Código de Barras -->
+        <div class="card">
+            <h2><i class="fas fa-qrcode"></i> Baixa no Estoque (Leitura)</h2>
+            <div class="scan-area">
+                <label><i class="fas fa-keyboard"></i> Digite o código manualmente:</label>
+                <input type="text" id="scanCode" class="input-scan" placeholder="Digite ou use a câmera" autofocus>
+                
+                <button id="btnAbrirCamera" class="btn-camera" style="margin-top: 10px;">
+                    <i class="fas fa-camera"></i> Ler código com a câmera
+                </button>
+                
+                <div id="cameraContainer" style="display: none;">
+                    <div class="camera-reader">
+                        <div id="reader"></div>
+                    </div>
+                    <div class="camera-controls">
+                        <button id="btnFecharCamera" class="btn-danger">
+                            <i class="fas fa-times"></i> Fechar câmera
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="form-group" style="margin-top: 12px;">
+                    <label>Quantidade a retirar *</label>
+                    <input type="number" id="qtdBaixa" value="1" min="1">
+                </div>
+                <div class="form-group">
+                    <label>Responsável / Quem está pegando *</label>
+                    <input type="text" id="responsavel" placeholder="Nome do técnico / colaborador">
+                </div>
+                <div class="form-group">
+                    <label>Data e Hora (automático - pode editar)</label>
+                    <input type="datetime-local" id="dataHoraMov">
+                </div>
+                <button id="btnDarBaixa" class="btn-secondary"><i class="fas fa-arrow-down"></i> Registrar Baixa</button>
+            </div>
+        </div>
+
+        <!-- Card de Estoque Atual -->
+        <div class="card">
+            <h2><i class="fas fa-chart-line"></i> Estoque Atual</h2>
+            <div id="resumoEstoque" style="font-size: 18px; margin-bottom: 10px;">
+                <span>Total de itens cadastrados: <strong id="totalItens">0</strong></span><br>
+                <span>Quantidade total em estoque: <strong id="totalQtd">0</strong></span>
+            </div>
+            <button id="btnAtualizarLista" class="btn-secondary"><i class="fas fa-sync-alt"></i> Atualizar Lista</button>
+        </div>
+    </div>
+
+    <!-- Tabela de Peças cadastradas -->
+    <div class="card">
+        <h2><i class="fas fa-list"></i> Lista de Peças no Estoque</h2>
+        <div class="tabela-estoque">
+            <table id="tabelaPecas">
+                <thead>
+                    <tr><th>Código de Barras</th><th>Nome</th><th>Descrição</th><th>Quantidade</th><th>Ações</th></tr>
+                </thead>
+                <tbody id="corpoTabela">
+                    <tr><td colspan="5" style="text-align:center;">Carregando estoque...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Card de Histórico de Movimentações -->
+    <div class="card">
+        <h2><i class="fas fa-history"></i> Últimas Movimentações (Baixas)</h2>
+        <div style="max-height: 300px; overflow-y: auto;">
+            <table style="width:100%">
+                <thead><tr><th>Código</th><th>Peça</th><th>Quantidade</th><th>Responsável</th><th>Data/Hora</th></tr></thead>
+                <tbody id="historicoMovimentos"><tr><td colspan="5">Nenhuma movimentação registrada</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+    <footer>Sistema com Firestore | Código de barras único | Leitura via câmera do celular</footer>
+</div>
+
+<script>
+    // Configuração do Firebase
+    const firebaseConfig = {
+        apiKey: "AIzaSyAncr-IcAvz2h9s9UUdXZKj_PSVYcV6z6U",
+        authDomain: "estoque-de-pecas-b2f9e.firebaseapp.com",
+        projectId: "estoque-de-pecas-b2f9e",
+        storageBucket: "estoque-de-pecas-b2f9e.firebasestorage.app",
+        messagingSenderId: "1088515505283",
+        appId: "1:1088515505283:web:17cc3f1f9eec887d19efb6",
+        measurementId: "G-HVKLQ4EDLK"
+    };
+    
+    // Inicializar Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    
+    // Referências das coleções
+    const pecasRef = db.collection("pecas");
+    const movimentacoesRef = db.collection("movimentacoes");
+    
+    // Variáveis globais
+    let pecasAtuais = [];
+    let html5QrCode = null;
+    let cameraAtiva = false;
+    
+    // Função para gerar código de barras único
+    function gerarCodigoUnico() {
+        return 'PEC' + Date.now() + Math.floor(Math.random() * 10000);
+    }
+    
+    // Atualizar pré-visualização do código de barras
+    function atualizarPreview(codigo) {
+        if (codigo && codigo.trim() !== "") {
+            try {
+                JsBarcode("#barcodePreview", codigo, {
+                    format: "CODE128",
+                    width: 2,
+                    height: 40,
+                    displayValue: true
+                });
+            } catch(e) {
+                console.error("Erro ao gerar código de barras:", e);
+            }
+        } else {
+            document.getElementById("barcodePreview").innerHTML = '<svg></svg>';
+        }
+    }
+    
+    // Input do código de barras no cadastro
+    const codigoBarrasInput = document.getElementById("codigoBarrasInput");
+    codigoBarrasInput.addEventListener("input", (e) => {
+        let val = e.target.value.trim();
+        if(val === "") {
+            let sugestao = "AUTO" + Math.floor(Math.random()*10000);
+            atualizarPreview(sugestao);
+        } else {
+            atualizarPreview(val);
+        }
+    });
+    
+    // Carregar todas as peças
+    async function carregarEstoque() {
+        try {
+            const snapshot = await pecasRef.orderBy("nome").get();
+            pecasAtuais = [];
+            snapshot.forEach(doc => {
+                pecasAtuais.push({ id: doc.id, ...doc.data() });
+            });
+            renderTabelaPecas();
+            atualizarResumo();
+            return true;
+        } catch (error) {
+            console.error("Erro ao carregar peças:", error);
+            Swal.fire("Erro", "Falha ao carregar estoque: " + error.message, "error");
+            return false;
+        }
+    }
+    
+    // Atualizar resumo
+    function atualizarResumo() {
+        const totalItens = pecasAtuais.length;
+        let totalQtd = 0;
+        pecasAtuais.forEach(p => { totalQtd += (p.quantidade || 0); });
+        document.getElementById("totalItens").innerText = totalItens;
+        document.getElementById("totalQtd").innerText = totalQtd;
+    }
+    
+    // Renderizar tabela de peças
+    function renderTabelaPecas() {
+        const corpo = document.getElementById("corpoTabela");
+        if (pecasAtuais.length === 0) {
+            corpo.innerHTML = '<tr><td colspan="5" style="text-align:center;">Nenhuma peça cadastrada</td></tr>';
+            return;
+        }
+        let html = "";
+        pecasAtuais.forEach(peca => {
+            html += `<tr>
+                        <td><small>${peca.codigoBarras || '---'}</small></td>
+                        <td><strong>${peca.nome}</strong></td>
+                        <td>${peca.descricao || '-'}</td>
+                        <td>${peca.quantidade} un.</td>
+                        <td class="acoes">
+                            <button class="btn-gerar-barcode" data-code="${peca.codigoBarras}" data-nome="${peca.nome}"><i class="fas fa-barcode"></i> Ver</button>
+                            <button class="btn-ajustar" data-id="${peca.id}" data-nome="${peca.nome}" data-qtd="${peca.quantidade}"><i class="fas fa-edit"></i> Ajuste</button>
+                        </td>
+                     </tr>`;
+        });
+        corpo.innerHTML = html;
+        
+        // Eventos para botões de código de barras
+        document.querySelectorAll('.btn-gerar-barcode').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                let code = btn.getAttribute('data-code');
+                let nomeP = btn.getAttribute('data-nome');
+                if(!code) { 
+                    Swal.fire("Sem código", "Essa peça não possui código de barras", "info"); 
+                    return; 
+                }
+                Swal.fire({
+                    title: `Código: ${code}`,
+                    html: `<canvas id="modalBarcode"></canvas><br><small>Peça: ${nomeP}</small>`,
+                    didOpen: () => {
+                        JsBarcode("#modalBarcode", code, { format: "CODE128", width: 2, height: 60, displayValue: true });
+                    }
+                });
+            });
+        });
+        
+        // Botões de ajuste
+        document.querySelectorAll('.btn-ajustar').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                const id = btn.getAttribute('data-id');
+                const nome = btn.getAttribute('data-nome');
+                const qtdAtual = parseInt(btn.getAttribute('data-qtd'));
+                const { value: novaQtd } = await Swal.fire({
+                    title: `Ajustar estoque - ${nome}`,
+                    input: 'number',
+                    inputLabel: 'Nova quantidade total (positiva)',
+                    inputValue: qtdAtual,
+                    showCancelButton: true
+                });
+                if (novaQtd !== null && !isNaN(novaQtd) && novaQtd >= 0) {
+                    try {
+                        await pecasRef.doc(id).update({ quantidade: parseInt(novaQtd) });
+                        Swal.fire("Sucesso", `Estoque de ${nome} atualizado para ${novaQtd}`, "success");
+                        carregarEstoque();
+                    } catch (err) {
+                        Swal.fire("Erro", err.message, "error");
+                    }
+                }
+            });
+        });
+    }
+    
+    // Cadastrar nova peça - CORRIGIDO
+    document.getElementById("btnCadastrar").addEventListener("click", async () => {
+        const nome = document.getElementById("nomePeca").value.trim();
+        const descricao = document.getElementById("descricaoPeca").value.trim();
+        let quantidade = parseInt(document.getElementById("quantidadeInicial").value);
+        let codigo = document.getElementById("codigoBarrasInput").value.trim();
+        
+        // Validações
+        if (!nome) {
+            Swal.fire("Atenção", "O nome da peça é obrigatório", "warning");
+            return;
+        }
+        
+        if (isNaN(quantidade) || quantidade < 0) {
+            quantidade = 0;
+        }
+        
+        // Gerar código automático se vazio
+        if (codigo === "") {
+            codigo = gerarCodigoUnico();
+        } else {
+            // Verificar se o código já existe (apenas se foi digitado manualmente)
+            const codigoExiste = pecasAtuais.some(p => p.codigoBarras === codigo);
+            if (codigoExiste) {
+                Swal.fire("Código duplicado", "Já existe uma peça com este código de barras. Use outro ou deixe em branco para gerar automático.", "error");
+                return;
+            }
+        }
+        
+        // Desabilitar botão durante o cadastro
+        const btnCadastrar = document.getElementById("btnCadastrar");
+        btnCadastrar.disabled = true;
+        btnCadastrar.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Cadastrando...';
+        
+        try {
+            const newPeca = {
+                nome: nome,
+                descricao: descricao,
+                quantidade: quantidade,
+                codigoBarras: codigo,
+                dataCadastro: firebase.firestore.FieldValue.serverTimestamp()
+            };
+            
+            await pecasRef.add(newPeca);
+            
+            Swal.fire({
+                title: "Cadastrado!",
+                html: `Peça <strong>${nome}</strong> cadastrada com sucesso!<br>Código de barras: ${codigo}`,
+                icon: "success",
+                timer: 3000,
+                showConfirmButton: true
+            });
+            
+            // Limpar campos
+            document.getElementById("nomePeca").value = "";
+            document.getElementById("descricaoPeca").value = "";
+            document.getElementById("quantidadeInicial").value = "1";
+            document.getElementById("codigoBarrasInput").value = "";
+            atualizarPreview("");
+            
+            // Recarregar lista
+            await carregarEstoque();
+            
+        } catch (error) {
+            console.error("Erro detalhado:", error);
+            Swal.fire("Erro ao cadastrar", error.message, "error");
+        } finally {
+            btnCadastrar.disabled = false;
+            btnCadastrar.innerHTML = '<i class="fas fa-save"></i> Cadastrar Peça';
+        }
+    });
+    
+    // Função para iniciar a câmera
+    async function iniciarCamera() {
+        const cameraContainer = document.getElementById("cameraContainer");
+        cameraContainer.style.display = "block";
+        
+        if (html5QrCode) {
+            try {
+                await html5QrCode.stop();
+            } catch(e) {}
+        }
+        
+        html5QrCode = new Html5Qrcode("reader");
+        
+        try {
+            await html5QrCode.start(
+                { facingMode: "environment" },
+                {
+                    fps: 10,
+                    qrbox: { width: 250, height: 250 }
+                },
+                (decodedText, decodedResult) => {
+                    document.getElementById("scanCode").value = decodedText;
+                    Swal.fire({
+                        title: "Código Lido!",
+                        text: `Código: ${decodedText}`,
+                        icon: "success",
+                        timer: 1500,
+                        showConfirmButton: false
+                    });
+                    setTimeout(() => {
+                        fecharCamera();
+                    }, 1500);
+                },
+                (errorMessage) => {
+                    // Erro de leitura - ignorar
+                }
+            );
+            cameraAtiva = true;
+        } catch (err) {
+            console.error("Erro ao iniciar câmera:", err);
+            Swal.fire("Erro", "Não foi possível acessar a câmera. Verifique as permissões.", "error");
+            cameraContainer.style.display = "none";
+        }
+    }
+    
+    // Função para fechar a câmera
+    async function fecharCamera() {
+        if (html5QrCode && cameraAtiva) {
+            try {
+                await html5QrCode.stop();
+                cameraAtiva = false;
+            } catch(e) {}
+        }
+        document.getElementById("cameraContainer").style.display = "none";
+    }
+    
+    // Botão abrir câmera
+    document.getElementById("btnAbrirCamera").addEventListener("click", () => {
+        iniciarCamera();
+    });
+    
+    // Botão fechar câmera
+    document.getElementById("btnFecharCamera").addEventListener("click", () => {
+        fecharCamera();
+    });
+    
+    // Registrar baixa
+    document.getElementById("btnDarBaixa").addEventListener("click", async () => {
+        const codigoLido = document.getElementById("scanCode").value.trim();
+        const qtdRetirar = parseInt(document.getElementById("qtdBaixa").value);
+        const responsavel = document.getElementById("responsavel").value.trim();
+        let dataHoraMov = document.getElementById("dataHoraMov").value;
+        
+        if (!codigoLido) {
+            Swal.fire("Leitura obrigatória", "Digite ou leia o código de barras da peça", "warning");
+            return;
+        }
+        if (isNaN(qtdRetirar) || qtdRetirar <= 0) {
+            Swal.fire("Quantidade inválida", "Informe uma quantidade válida maior que zero", "warning");
+            return;
+        }
+        if (!responsavel) {
+            Swal.fire("Responsável", "Preencha quem está retirando a peça", "warning");
+            return;
+        }
+        
+        const pecaEncontrada = pecasAtuais.find(p => p.codigoBarras === codigoLido);
+        if (!pecaEncontrada) {
+            Swal.fire("Peça não encontrada", `Nenhum item com o código ${codigoLido} foi cadastrado.`, "error");
+            return;
+        }
+        
+        if (pecaEncontrada.quantidade < qtdRetirar) {
+            Swal.fire("Estoque insuficiente", `Apenas ${pecaEncontrada.quantidade} unidade(s) disponíveis de ${pecaEncontrada.nome}.`, "error");
+            return;
+        }
+        
+        let dataFinal = dataHoraMov ? new Date(dataHoraMov) : new Date();
+        if (!dataHoraMov) {
+            const now = new Date();
+            const offset = now.getTimezoneOffset() * 60000;
+            const localISOTime = new Date(now - offset).toISOString().slice(0, 16);
+            document.getElementById("dataHoraMov").value = localISOTime;
+            dataFinal = now;
+        }
+        
+        const btnBaixa = document.getElementById("btnDarBaixa");
+        btnBaixa.disabled = true;
+        btnBaixa.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processando...';
+        
+        try {
+            const novaQuantidade = pecaEncontrada.quantidade - qtdRetirar;
+            await pecasRef.doc(pecaEncontrada.id).update({ quantidade: novaQuantidade });
+            await movimentacoesRef.add({
+                pecaId: pecaEncontrada.id,
+                pecaNome: pecaEncontrada.nome,
+                codigoBarras: pecaEncontrada.codigoBarras,
+                quantidadeRetirada: qtdRetirar,
+                responsavel: responsavel,
+                dataHora: firebase.firestore.Timestamp.fromDate(dataFinal),
+                tipo: "baixa"
+            });
+            Swal.fire("Baixa registrada!", `${qtdRetirar} unidade(s) de ${pecaEncontrada.nome} retirada(s) por ${responsavel}. Estoque atual: ${novaQuantidade}`, "success");
+            document.getElementById("scanCode").value = "";
+            document.getElementById("qtdBaixa").value = "1";
+            document.getElementById("responsavel").value = "";
+            await carregarEstoque();
+            carregarMovimentacoes();
+            document.getElementById("scanCode").focus();
+        } catch (error) {
+            Swal.fire("Erro ao registrar baixa", error.message, "error");
+        } finally {
+            btnBaixa.disabled = false;
+            btnBaixa.innerHTML = '<i class="fas fa-arrow-down"></i> Registrar Baixa';
+        }
+    });
+    
+    // Carregar movimentações
+    async function carregarMovimentacoes() {
+        try {
+            const snapshot = await movimentacoesRef.orderBy("dataHora", "desc").limit(20).get();
+            const tbody = document.getElementById("historicoMovimentos");
+            if (snapshot.empty) {
+                tbody.innerHTML = '<tr><td colspan="5">Nenhuma movimentação registrada</td></tr>';
+                return;
+            }
+            let html = "";
+            snapshot.forEach(doc => {
+                const mov = doc.data();
+                let dataStr = "Data inválida";
+                if (mov.dataHora) {
+                    const date = mov.dataHora.toDate();
+                    dataStr = date.toLocaleString('pt-BR');
+                }
+                html += `<tr>
+                            <td><small>${mov.codigoBarras || '-'}</small></td>
+                            <td>${mov.pecaNome}</td>
+                            <td>- ${mov.quantidadeRetirada}</td>
+                            <td>${mov.responsavel}</td>
+                            <td>${dataStr}</td>
+                         </tr>`;
+            });
+            tbody.innerHTML = html;
+        } catch (error) {
+            console.error("Erro ao carregar movimentações:", error);
+        }
+    }
+    
+    // Atualizar lista
+    document.getElementById("btnAtualizarLista").addEventListener("click", () => {
+        carregarEstoque();
+        carregarMovimentacoes();
+        Swal.fire("Atualizado", "Lista e movimentações recarregadas", "info");
+    });
+    
+    // Setar data/hora atual
+    function setDefaultDateTime() {
+        const now = new Date();
+        const offset = now.getTimezoneOffset() * 60000;
+        const localISOTime = new Date(now - offset).toISOString().slice(0, 16);
+        document.getElementById("dataHoraMov").value = localISOTime;
+    }
+    
+    // Enter no campo scan
+    const scanInput = document.getElementById("scanCode");
+    scanInput.addEventListener("keypress", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            document.getElementById("btnDarBaixa").click();
+        }
+    });
+    
+    // Inicialização
+    async function init() {
+        setDefaultDateTime();
+        await carregarEstoque();
+        await carregarMovimentacoes();
+        atualizarPreview("");
+        codigoBarrasInput.dispatchEvent(new Event('input'));
+        scanInput.focus();
+    }
+    
+    init();
+</script>
+</body>
+</html>
